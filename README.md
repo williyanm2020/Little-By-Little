@@ -25,7 +25,6 @@ server/                  HTTP 服务、认证、数据库和数据校验
   journal.js
   postgres.js            Netlify 版请求处理
 tests/accounts.test.js   多账号集成测试
-legacy/                  离线旧版，可用于读取与导出旧记录
 package.json             启动与测试入口
 netlify/functions/       线上账号和共享接口入口
 netlify/database/        PostgreSQL 数据库迁移
@@ -50,7 +49,7 @@ README.md                使用与部署说明
 
 ## 迁移旧记录
 
-在原来使用的浏览器、原站点或原文件路径打开旧版，从 Settings 导出 JSON。旧记录存放在对应浏览器的本地存储，移动 HTML 文件可能会改变浏览器使用的存储位置。仓库的 `legacy/` 保留离线页面副本。
+如果已有旧版 JSON 备份，可以直接导入。旧记录保存在当时使用的浏览器里。如果还需要导出，请在该浏览器中打开原站点或原路径下的旧版 HTML 文件，选择 **Settings → Export JSON backup**。
 
 登录新版，在 Settings 选择 **Import backup**。双人旧备份会提示选择 `a` 或 `b`，分别用各自账号导入。导入会替换当前账号的记录。新版 **Export JSON backup** 导出自己的资料、记录和计划。
 
