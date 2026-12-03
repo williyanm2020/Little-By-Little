@@ -30,7 +30,11 @@ function zoneOptions(selected, query = '') {
     return zones.filter(z => z === selected || `${zoneLabel(z)} ${z.replaceAll('_', ' ')}`.toLowerCase().includes(q))
         .map(z => `<option value="${esc(z)}" ${z === selected ? 'selected' : ''}>${esc(zoneLabel(z))}</option>`).join('');
 }
-function validZone(z) { try { clock(z); return true; } catch { return false; } }
+function validZone(z) { if (typeof z !== 'string' || !z) return false; try { clock(z); return true; } catch { return false; } }
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+function effectiveZone(id) { const p = db.profiles[id]; return p.zone !== 'auto' ? p.zone : id === 'a' ? deviceZone() : (p.resolvedZone && p.resolvedZone !== 'auto' && validZone(p.resolvedZone) ? p.resolvedZone : 'UTC'); }
+function zoneCaption(id) { const p = db.profiles[id], z = effectiveZone(id); if (id === 'b' && p.zone === 'auto' && (!p.resolvedZone || p.resolvedZone === 'auto' || !validZone(p.resolvedZone))) return 'Time zone not yet shared · UTC'; const offset = new Intl.DateTimeFormat('en',{timeZone:z,timeZoneName:'shortOffset'}).formatToParts(new Date()).find(x=>x.type==='timeZoneName')?.value || ''; return zoneLabel(z) + ' · ' + offset; }
+function syncDeviceZone() { const p = db.profiles.a; if (p.zone === 'auto' && p.resolvedZone !== deviceZone()) { p.resolvedZone = deviceZone(); p.zoneUpdatedAt = new Date().toISOString(); save(); } }
 function studyType(value, id) {
     const v = String(value || '').trim().toLowerCase();
     return v === 'work' ? 'Work' : v === 'study' ? 'Study' : id === 'b' ? 'Work' : 'Study';
@@ -63,7 +67,7 @@ let db = initial();
 function setPerson(slot, user) {
     const fresh = initial();
     const journal = user?.journal;
-    db.profiles[slot] = journal?.profile || { ...fresh.profiles[slot], name: user?.name || 'Partner' };
+    db.profiles[slot] = journal?.profile || { ...fresh.profiles[slot], name: user?.name || (slot === 'a' ? 'Me' : 'Partner'), ...(slot === 'b' ? {zone:'auto'} : {}) };
     db.entries[slot] = journal?.entries || {};
     db.plans[slot] = journal?.plans || [];
 }
@@ -77,7 +81,7 @@ normalizeProfiles(db);
 let choosingPeriod = false;
 let page = 'today', openNotes = new Set(), moodSlot = -1, addingSport = false, extended = false, expandedMetric = '', period = 'Month', anchor = '', journeyPerson = db.active, journalDate = '', editDate = '';
 const profile = () => db.profiles[db.active];
-const today = () => localDate(profile().zone);
+const today = () => localDate(effectiveZone(db.active));
 const ids = () => db.mode === 'solo' ? [db.active] : [db.active, db.active === 'a' ? 'b' : 'a'];
 // Manual data and task-generated data stay separate, so undo never erases manual work.
 const rawRecord = (id, d) => db.entries[id][d] || blank();
@@ -109,7 +113,7 @@ function footer() { $('nav').hidden = false; $('nav').innerHTML = [['today', '�
 // 2. Shared day renderer: reused for Today and Journal, with one or two columns.
 function dayPanel(dates, live = false) {
     const people = ids(), rows = people.map((id, i) => ({ id, p: db.profiles[id], r: record(id, dates[i]), d: dates[i] }));
-    let html = col(rows.map(({ p, d }) => `<div class="person center"><div class="avatar">${esc(p.avatar)}</div><h3>${esc(p.name)}</h3>${live ? `<div class="clock" data-clock="${esc(p.zone)}">${clock(p.zone)}</div><small>${fmt(d, { month: 'short', day: 'numeric', weekday: 'short' })}</small>` : ''}</div>`));
+    let html = col(rows.map(({ id, p, d }) => `<div class="person center"><div class="avatar">${esc(p.avatar)}</div><h3>${esc(p.name)}</h3>${live ? `<div class="clock" data-clock="${id}">${clock(effectiveZone(id))}</div><small>${fmt(d, { month: 'short', day: 'numeric', weekday: 'short' })}</small><small class="zone-caption" data-zone-caption="${id}">${esc(zoneCaption(id))}</small>` : ''}</div>`));
     const add = (label, cls, fn) => { const contents = rows.map(fn); if (contents.some(Boolean))
         html += section(label, cls, col(contents)); };
     add('Movement', 'movement', ({ p, r }) => r.sports.map(s => `<p>${esc(sportsFor(p)[s] || '🌿')} ${esc(s)}</p>`).join('') + noteText(r.notes.movement));
@@ -125,18 +129,18 @@ function dayPanel(dates, live = false) {
         html += '<p class="empty center">A little space for your day.</p>';
     return `<div class="panel">${html}</div>`;
 }
-function todayView() { return title('little by little', db.mode === 'solo' ? 'My days, my journey.' : 'Our days, our journey.') + `<div class="row spread"><h2>${db.mode === 'pair' ? 'Our Day' : 'My Day'}</h2><small>${fmt(today(), { weekday: 'long', month: 'short', day: 'numeric' })}</small></div>` + dayPanel(ids().map(id => localDate(db.profiles[id].zone)), true) + action('edit', '＋ Update my day', data('date', today()), 'primary') + plansHome() + ``; }
+function todayView() { return title('little by little', db.mode === 'solo' ? 'My days, my journey.' : 'Our days, our journey.') + `<div class="row spread"><h2>${db.mode === 'pair' ? 'Our Day' : 'My Day'}</h2>${db.mode === 'solo' ? `<small>${fmt(today(), { weekday: 'long', month: 'short', day: 'numeric' })}</small>` : ''}</div>` + dayPanel(ids().map(id => localDate(effectiveZone(id))), true) + action('edit', '＋ Update my day', data('date', today()), 'primary') + plansHome() + ``; }
 // 3. Plans: a second entry path into the same journal, not a separate statistics system.
 const PLAN_TYPES = { health: 'Health & movement', study: 'Study / Work', daily: 'Everyday', food: 'Meals' };
 const PLAN_COLORS = { health:'movement', study:'study', daily:'bits', food:'gold' };
 let planDraft = null, planPerson = db.active;
 const planExpanded = new Set();
 const plansFor = id => db.plans[id];
-const tomorrow = id => shift(localDate(db.profiles[id].zone), 1);
+const tomorrow = id => shift(localDate(effectiveZone(id)), 1);
 const planType = (id, kind) => kind === 'study' ? db.profiles[id].study : PLAN_TYPES[kind] || 'Everyday';
 function planGroup(id, plan) {
     if (!plan.due) return 'undated';
-    const now = localDate(db.profiles[id].zone);
+    const now = localDate(effectiveZone(id));
     if (plan.due < now) return 'earlier';
     if (plan.due === now) return 'current';
     return plan.due === tomorrow(id) ? 'tomorrow' : 'future';
@@ -171,7 +175,7 @@ function planFold(key, label, content, count) {
 }
 function plansHome() {
     if (!ids().includes(planPerson)) planPerson = db.active;
-    const id = planPerson, own = id === db.active, list = plansFor(id), now = localDate(db.profiles[id].zone);
+    const id = planPerson, own = id === db.active, list = plansFor(id), now = localDate(effectiveZone(id));
     const group = g => list.filter(p=>!p.done && planGroup(id,p)===g).sort((a,b)=>(a.due||'').localeCompare(b.due||''));
     const current = group('current'), upcoming = [...group('tomorrow'),...group('future'),...group('undated')], earlier = group('earlier');
     const completed = list.filter(p=>p.done && p.completedOn===now);
@@ -198,7 +202,7 @@ function completePlan(id, plan) {
         }
         plan.done = false; delete plan.completedOn;
     } else {
-        const d = localDate(db.profiles[id].zone), r = db.entries[id][d] ??= blank();
+        const d = localDate(effectiveZone(id)), r = db.entries[id][d] ??= blank();
         r.linked ??= [];
         r.linked.push({id:plan.id,kind:plan.kind,text:plan.text,sport:plan.kind==='health'?(plan.sport||''):''});
         plan.done = true; plan.completedOn = d;
@@ -234,7 +238,7 @@ function description(key, label) {
 }
 function editView() {
     const p = profile(), r = editRecord(), max = extended ? 24 : Math.max(p.max, r.hours || 0), hours = r.hours ?? 0;
-    let html = `<header><div><h1>My day</h1><small>${fmt(editDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${esc(p.name)}</small></div>${action('done', 'Done', '', 'soft')}</header><div class="panel">`;
+    let html = `<header><div><h1>My day</h1><small>${fmt(editDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${esc(p.name)}</small></div>${action('done', 'Done', '', 'soft')}</header><div id="edit-date-notice" class="notice" ${editDate===today()?'hidden':''}>Editing ${fmt(editDate)}. Your current date is ${fmt(today())}.</div><div class="panel">`;
     html += section('Movement', 'movement', chips('sports', Object.keys(sportsFor(p)), r.sports) + action('addSport', '＋ Other', '', 'edit') + (addingSport ? `<div class="inline-input"><input id="sport-name" aria-label="Exercise name" maxlength="36">${action('saveSport', 'Add', '', 'soft')}</div>` : '') + description('movement', 'description') + planInSection('health','movement'));
     html += section(esc(p.study), 'study', `<div class="row spread"><strong id="hour-value">${r.hours === null ? 'Not recorded' : duration(hours)}</strong><div>${action('clearHours', 'Clear', '', 'edit')}</div></div><input type="range" id="hours" aria-label="${esc(p.study)} duration" min="0" max="${max}" step="0.5" value="${hours}"><div class="row spread"><small>0h</small><small>${max}h</small></div><div class="row spread"><small>30-minute intervals</small>${action('extend', extended ? 'Usual range' : 'Extend range', '', 'edit')}</div>${description('study', 'description')}${planInSection('study','study')}`);
     const bitsOpen = openNotes.has('daily');
@@ -255,7 +259,7 @@ function journalView() {
         days.push(x);
     const people = ids();
     return title('Journal', 'Our days, remembered.') + `<div class="panel"><div class="row spread">${action('journalMonth', '‹', data('value', -1) + ' aria-label="Previous month"')}<h2>${fmt(start, { month: 'long', year: 'numeric' })}</h2>${action('journalMonth', '›', data('value', 1) + ' aria-label="Next month"')}</div><div class="calendar">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<small>${x}</small>`).join('')}${days.map(x => { if (x < start || x >= end)
-        return '<div></div>'; const rr = people.map(id => record(id, x)), icons = [rr.some(r => r.sports.length) ? '🏋️' : '', rr.some(hasStudy) ? '📖' : '', rr.some(hasNew) ? '✨' : '', rr.some(r => r.notes.wins?.trim()) ? '☆' : '']; const custom = people.flatMap(id => db.profiles[id].categories.filter(c => record(id, x).custom.includes(c.id) || record(id, x).notes['c:' + c.id]?.trim()).map(c => c.icon)); let marks = [...icons.filter(Boolean), ...new Set(custom)]; return action('journalDay', `<span class="cell-date"><span>${Number(x.slice(-2))}</span>${calendarPlanMarks(people,x)}</span><span class="marks">${esc(marks.slice(0, 3).join(''))}${marks.length > 3 ? '+' : ''}</span>`, data('date', x) + ` aria-label="${fmt(x, { month: 'long', day: 'numeric' })}"`, 'cell' + (x === d ? ' selected' : '') + (x === today() ? ' today' : '')); }).join('')}</div><div class="legend"><span>🏋️ Exercise</span><span>📖 Study/work</span><span>✨ New</span><span>☆ Win</span><span><i class="plan-dot tomorrow"></i> Tomorrow plan</span><span><i class="plan-dot future"></i> Later plan</span><span><i class="plan-dot current"></i> Open / due plan</span></div><div class="center">${action('journalToday', 'Today', '', 'edit')}</div></div><div class="row spread"><h2>${fmt(d, { weekday: 'short', month: 'long', day: 'numeric' })}</h2>${d <= today() ? action('edit', '✎ Edit my entry', data('date', d), 'edit') : ''}</div>` + dayPanel(people.map(() => d)) + datePlans(people,d);
+        return '<div></div>'; const rr = people.map(id => record(id, x)), icons = [rr.some(r => r.sports.length) ? '🏋️' : '', rr.some(hasStudy) ? '📖' : '', rr.some(hasNew) ? '✨' : '', rr.some(r => r.notes.wins?.trim()) ? '☆' : '']; const custom = people.flatMap(id => db.profiles[id].categories.filter(c => record(id, x).custom.includes(c.id) || record(id, x).notes['c:' + c.id]?.trim()).map(c => c.icon)); let marks = [...icons.filter(Boolean), ...new Set(custom)]; return action('journalDay', `<span class="cell-date"><span>${Number(x.slice(-2))}</span>${calendarPlanMarks(people,x)}</span><span class="marks">${esc(marks.slice(0, 3).join(''))}${marks.length > 3 ? '+' : ''}</span>`, data('date', x) + ` aria-label="${fmt(x, { month: 'long', day: 'numeric' })}"`, 'cell' + (x === d ? ' selected' : '') + (x === today() ? ' today' : '') + (db.mode === 'pair' && x === localDate(effectiveZone('b')) ? ' peer-today' : '')); }).join('')}</div><div class="legend"><span>My today (purple outline)</span>${db.mode==='pair'?'<span>Partner today (peach underline)</span>':''}<span>🏋️ Exercise</span><span>📖 Study/work</span><span>✨ New</span><span>☆ Win</span><span><i class="plan-dot tomorrow"></i> Tomorrow plan</span><span><i class="plan-dot future"></i> Later plan</span><span><i class="plan-dot current"></i> Open / due plan</span></div><div class="center">${action('journalToday', 'Today', '', 'edit')}</div></div><div class="row spread"><h2>${fmt(d, { weekday: 'short', month: 'long', day: 'numeric' })}</h2>${d <= today() ? action('edit', '✎ Edit my entry', data('date', d), 'edit') : ''}</div>` + dayPanel(people.map(() => d)) + datePlans(people,d);
 }
 // 5. Journey: one person, any calendar week/month/year, no comparisons.
 function bounds(p, a) { if (p === 'Week') {
@@ -265,11 +269,11 @@ function bounds(p, a) { if (p === 'Week') {
     const s = monthStart(a);
     return [s, nextMonth(s, 1)];
 } const s = a.slice(0, 4) + '-01-01'; return [s, `${Number(a.slice(0, 4)) + 1}-01-01`]; }
-function periodMove(n) { const a = anchor || localDate(db.profiles[journeyPerson].zone); anchor = period === 'Week' ? shift(weekStart(a), 7 * n) : period === 'Month' ? nextMonth(a, n) : `${Number(a.slice(0, 4)) + n}-01-01`; }
+function periodMove(n) { const a = anchor || localDate(effectiveZone(journeyPerson)); anchor = period === 'Week' ? shift(weekStart(a), 7 * n) : period === 'Month' ? nextMonth(a, n) : `${Number(a.slice(0, 4)) + n}-01-01`; }
 function metricRow(k, icon, label, n, sub, cls) { return action('metric', `<span class="symbol ${cls}">${icon}</span><span class="grow"><b>${esc(label)}</b>${sub ? `<br><small>${esc(sub)}</small>` : ''}</span><strong class="${cls}">${n} <small>${n===1?'day':'days'}</small></strong><small>${expandedMetric === k ? '⌄' : '›'}</small>`, data('key', k) + ` aria-expanded="${expandedMetric === k}"`, 'metric'); }
 function pixels(s, e, pred, id, cls) { const days = []; for (let d = s; d < e; d = shift(d, 1))
     days.push(d); if (period !== 'Year')
-    return `<div class="tags" style="margin-top:8px">${days.map(d => `<span class="pixel ${d > localDate(db.profiles[id].zone) ? 'future' : pred(record(id, d)) ? 'active' : ''}" title="${fmt(d)}" style="width:12px;--pixel:var(--${cls})"></span>`).join('')}</div>`; return `<div class="pixels" style="--pixel:var(--${cls})">${'JFMAMJJASOND'.split('').map(m => `<small>${m}</small>`).join('')}${Array.from({ length: 31 }, (_, i) => Array.from({ length: 12 }, (_, m) => { const d = `${s.slice(0, 4)}-${String(m + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`, valid = dateKey(dateObj(d)) === d; return valid ? `<span class="pixel ${d > localDate(db.profiles[id].zone) ? 'future' : pred(record(id, d)) ? 'active' : ''}" title="${fmt(d)}"></span>` : '<span class="pixel none"></span>'; })).flat().join('')}</div>`; }
+    return `<div class="tags" style="margin-top:8px">${days.map(d => `<span class="pixel ${d > localDate(effectiveZone(id)) ? 'future' : pred(record(id, d)) ? 'active' : ''}" title="${fmt(d)}" style="width:12px;--pixel:var(--${cls})"></span>`).join('')}</div>`; return `<div class="pixels" style="--pixel:var(--${cls})">${'JFMAMJJASOND'.split('').map(m => `<small>${m}</small>`).join('')}${Array.from({ length: 31 }, (_, i) => Array.from({ length: 12 }, (_, m) => { const d = `${s.slice(0, 4)}-${String(m + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`, valid = dateKey(dateObj(d)) === d; return valid ? `<span class="pixel ${d > localDate(effectiveZone(id)) ? 'future' : pred(record(id, d)) ? 'active' : ''}" title="${fmt(d)}"></span>` : '<span class="pixel none"></span>'; })).flat().join('')}</div>`; }
 // One compact row: arrows, selected period, and optional return to current.
 function periodNavigation(a, s, label, zone) {
     const type = period === 'Year' ? 'number' : period === 'Month' ? 'month' : 'date';
@@ -295,10 +299,10 @@ function applyPeriod() {
 function journeyView() {
     if (!ids().includes(journeyPerson))
         journeyPerson = db.active;
-    const id = journeyPerson, p = db.profiles[id], a = anchor || localDate(p.zone), [s, e] = bounds(period, a), rr = Object.entries(db.entries[id]).map(([d,r])=>[d,mergedRecord(r)]).filter(([d]) => d >= s && d < e && d <= localDate(p.zone)).sort(([a], [b]) => b.localeCompare(a));
+    const id = journeyPerson, p = db.profiles[id], a = anchor || localDate(effectiveZone(id)), [s, e] = bounds(period, a), rr = Object.entries(db.entries[id]).map(([d,r])=>[d,mergedRecord(r)]).filter(([d]) => d >= s && d < e && d <= localDate(effectiveZone(id))).sort(([a], [b]) => b.localeCompare(a));
     const exercise = r => r.sports.length > 0, study = hasStudy, newExp = hasNew, count = fn => rr.filter(([, r]) => fn(r)).length, hrs = rr.reduce((n, [, r]) => n + (r.hours || 0), 0), timeDays = count(r => r.hours > 0);
     let label = period === 'Week' ? `${fmt(s)} – ${fmt(shift(e, -1), { month: 'short', day: 'numeric', year: 'numeric' })}` : period === 'Month' ? fmt(s, { month: 'long', year: 'numeric' }) : s.slice(0, 4);
-    let html = title('Journey', 'Growing at our own pace.') + (db.mode === 'pair' ? `<div class="segmentbar">${ids().map(x => action('journeyPerson', esc(db.profiles[x].name), data('value', x), 'segment' + (x === id ? ' on' : ''))).join('')}</div>` : '') + `<div class="segmentbar">${['Week', 'Month', 'Year'].map(x => action('period', x, data('value', x), 'segment' + (x === period ? ' on' : ''))).join('')}</div><div class="panel">${periodNavigation(a, s, label, p.zone)}`;
+    let html = title('Journey', 'Growing at our own pace.') + (db.mode === 'pair' ? `<div class="segmentbar">${ids().map(x => action('journeyPerson', esc(db.profiles[x].name), data('value', x), 'segment' + (x === id ? ' on' : ''))).join('')}</div>` : '') + `<div class="segmentbar">${['Week', 'Month', 'Year'].map(x => action('period', x, data('value', x), 'segment' + (x === period ? ' on' : ''))).join('')}</div><div class="panel">${periodNavigation(a, s, label, effectiveZone(id))}`;
     const metrics = [['exercise', '🏋️', 'Exercise', exercise, '', 'green', () => Object.keys(sportsFor(p)).filter(sp => rr.some(([, r]) => r.sports.includes(sp))).map(sp => `<div class="row spread"><span>${esc(sportsFor(p)[sp])} ${esc(sp)}</span><small>${count(r => r.sports.includes(sp))} days</small></div>`).join('')], ['study', '📖', p.study, study, `${hrs} hours total`, 'blue', () => `<small>Average on days with recorded time: ${timeDays ? (hrs / timeDays).toFixed(1) + 'h' : '—'}</small>`], ['new', '✨', 'New experiences', newExp, '', 'gold', () => rr.filter(([, r]) => hasNew(r)).slice(0, 3).map(([d, r]) => `<p><small>${fmt(d)}</small> ${esc(r.notes.new)}</p>`).join('')], ...p.categories.map(c => ['c:' + c.id, c.icon, c.name, r => r.custom.includes(c.id) || !!r.notes['c:' + c.id]?.trim(), '', 'green', () => ''])];
     for (const [k, icon, n, pred, sub, color, detail] of metrics) {
         html += `<div class="section">${metricRow(k, esc(icon), n, count(pred), sub, color === 'green' ? 'movement' : color === 'blue' ? 'study' : 'gold')}${expandedMetric === k ? `<div class="detail">${detail()}${pixels(s, e, pred, id, color)}<small>Colored = recorded; blank = no record or future.</small></div>` : ''}</div>`;
@@ -311,7 +315,7 @@ function journeyView() {
     return html;
 }
 // 6. Account and journal settings.
-function settingsView() { const p = profile(); return `<header><h1>Settings</h1>${action('done', 'Done', '', 'soft')}</header>${accountPanel()}<div class="panel"><h2>My profile</h2>${[['name', 'Display name'], ['avatar', 'Avatar (emoji or text)']].map(([k, n]) => `<div class="setting"><label for="profile-${k}">${n}</label><input id="profile-${k}" data-profile="${k}" value="${esc(p[k])}" maxlength="60"></div>`).join('')}<div class="setting"><label for="profile-zone">Time zone</label><input type="search" id="zone-search" aria-label="Search time zones" placeholder="Search city or country" autocomplete="off"><select id="profile-zone" data-profile="zone">${zoneOptions(p.zone)}</select></div><div class="setting"><label for="profile-study">Study / work</label><select id="profile-study" data-profile="study">${STUDY_TYPES.map(v => `<option value="${v}" ${p.study === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="setting"><label>Usual duration scale</label><select data-profile="max">${[4, 6, 8, 10, 12, 14, 16, 20, 24].map(x => `<option value="${x}" ${p.max === x ? 'selected' : ''}>0–${x} hours</option>`).join('')}</select></div><p class="notice">Time scale is a recording range, not a target.</p></div><div class="panel"><h2>Custom activities</h2><p class="notice">Add a personal category only if you want to track it. It will appear in Recording and Journey.</p>${p.categories.map(c => `<div class="row spread"><span>${esc(c.icon)} ${esc(c.name)}</span>${action('removeCategory', 'Remove', data('value', c.id), 'edit')}</div>`).join('')}<div class="inline-input"><input id="cat-icon" value="🌱" aria-label="Category icon" style="width:65px"><input id="cat-name" placeholder="Category name" maxlength="36">${action('addCategory', 'Add', '', 'soft')}</div></div><div class="panel"><h2>Your data</h2><p class="notice">Backups contain your own profile, records and plans.</p>${action('export', 'Export JSON backup', '', 'soft')} <label class="soft" style="display:inline-block;padding:8px;border-radius:8px;cursor:pointer">Import backup<input id="import" type="file" accept="application/json,.json" class="hidden"></label><div class="section">${action('clearDemo', 'Start with an empty journal', '', 'danger')}</div></div>`; }
+function settingsView() { const p = profile(); return `<header><h1>Settings</h1>${action('done', 'Done', '', 'soft')}</header><div class="panel"><h2>My profile</h2>${[['name', 'Display name'], ['avatar', 'Avatar (emoji or text)']].map(([k, n]) => `<div class="setting"><label for="profile-${k}">${n}</label><input id="profile-${k}" data-profile="${k}" value="${esc(p[k])}" maxlength="60"></div>`).join('')}<div class="setting"><label for="profile-zone">Time zone</label><input type="search" id="zone-search" aria-label="Search time zones" placeholder="Search city or country" autocomplete="off"><select id="profile-zone" data-profile="zone">${zoneOptions(p.zone)}</select><small>${esc(zoneCaption('a'))}</small></div><div class="setting"><label for="profile-study">Study / work</label><select id="profile-study" data-profile="study">${STUDY_TYPES.map(v => `<option value="${v}" ${p.study === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="setting"><label>Usual duration scale</label><select data-profile="max">${[4, 6, 8, 10, 12, 14, 16, 20, 24].map(x => `<option value="${x}" ${p.max === x ? 'selected' : ''}>0–${x} hours</option>`).join('')}</select></div><p class="notice">Time scale is a recording range, not a target.</p></div><div class="panel"><h2>Custom activities</h2><p class="notice">Add a personal category only if you want to track it. It will appear in Recording and Journey.</p>${p.categories.map(c => `<div class="row spread"><span>${esc(c.icon)} ${esc(c.name)}</span>${action('removeCategory', 'Remove', data('value', c.id), 'edit')}</div>`).join('')}<div class="inline-input"><input id="cat-icon" value="🌱" aria-label="Category icon" style="width:65px"><input id="cat-name" placeholder="Category name" maxlength="36">${action('addCategory', 'Add', '', 'soft')}</div></div><div class="panel"><h2>Your data</h2><p class="notice">Backups contain your own profile, records and plans.</p>${action('export', 'Export JSON backup', '', 'soft')} <label class="soft" style="display:inline-block;padding:8px;border-radius:8px;cursor:pointer">Import backup<input id="import" type="file" accept="application/json,.json" class="hidden"></label><div class="section">${action('clearDemo', 'Start with an empty journal', '', 'danger')}</div></div>${accountPanel()}<p class="notice center">Little by Little · v${RELEASE}</p>`; }
 function render() { $('app').innerHTML = ({ today: todayView, edit: editView, journal: journalView, journey: journeyView, settings: settingsView }[page])(); footer(); }
 function navigate(next) { planDraft = null; page = next; render(); window.scrollTo(0, 0); }
 let returnPage = 'today';
@@ -537,6 +541,7 @@ document.addEventListener('change', async (ev) => { const t = ev.target; saveNot
     if (k === 'study' && !STUDY_TYPES.includes(v)) return;
     profile()[k] = k === 'max' ? Number(v) : v || profile()[k];
     if (k === 'zone') {
+        if (v === 'auto') { profile().resolvedZone = deviceZone(); profile().zoneUpdatedAt = new Date().toISOString(); }
         anchor = '';
         journalDate = '';
         $('zone-search').value = '';
@@ -559,8 +564,10 @@ document.addEventListener('change', async (ev) => { const t = ev.target; saveNot
         const result = await request('journal','PUT',{revision:accountState.own.revision,journal});
         if (generation !== version) { conflict = true; status('Import completed during editing. Export pending edits and reload.'); return; }
         accountState.own.revision = result.revision;
+        accountState.own.journal = journal;
         setPerson('a',{journal});
         normalizeProfiles(db);
+        syncDeviceZone();
         render();
     }
     catch (e) {
@@ -596,23 +603,28 @@ document.addEventListener('submit', ev => {
     ev.preventDefault();
     savePlan(ev.target);
 });
-// Update clocks without re-rendering the recording page.
-let lastDates = ids().map(id=>localDate(db.profiles[id].zone)).join();
-setInterval(() => {
-    document.querySelectorAll('[data-clock]').forEach(el => el.textContent = clock(el.dataset.clock));
-    const dates=ids().map(id=>localDate(db.profiles[id].zone)).join();
-    if (dates!==lastDates && !planDraft && ['today','journal','journey'].includes(page)) {lastDates=dates;render();}
-},15000);
+// Refresh both clocks immediately on foreground; retain the date of an open editor.
+let lastDates = ids().map(id=>localDate(effectiveZone(id))).join();
+function updateClocks() {
+    syncDeviceZone();
+    document.querySelectorAll('[data-clock]').forEach(el => el.textContent = clock(effectiveZone(el.dataset.clock)));
+    document.querySelectorAll('[data-zone-caption]').forEach(el => el.textContent = zoneCaption(el.dataset.zoneCaption));
+    const notice = $('edit-date-notice');
+    if (notice) { notice.hidden = editDate === today(); notice.textContent = `Editing ${fmt(editDate)}. Your current date is ${fmt(today())}.`; }
+    const dates=ids().map(id=>localDate(effectiveZone(id))).join();
+    if (dates!==lastDates && !choosingPeriod && !planDraft && ['today','journal','journey'].includes(page)) {lastDates=dates;render();}
+}
+setInterval(updateClocks,15000);
 render();
-
+restorePendingStatus();
+syncDeviceZone();
 document.addEventListener('keydown', ev => {
     if (ev.target.id !== 'period-picker') return;
     if (ev.key === 'Enter') { ev.preventDefault(); applyPeriod(); }
     if (ev.key === 'Escape') { choosingPeriod = false; render(); }
 });
-
-
-window.addEventListener("focus", refresh);
-document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") refresh();
-});
+function foreground() { updateClocks(); refresh(); if (dirty && !conflict) flush(); }
+window.addEventListener('focus',foreground);
+window.addEventListener('online',foreground);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) foreground(); else if(dirty&&!conflict) flush();});
+setInterval(()=>{if(!document.hidden) refresh();},60000);

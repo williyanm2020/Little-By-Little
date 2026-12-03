@@ -1,4 +1,7 @@
-# Little by Little
+# Little by Little v0.9
+
+See [RELEASE-NOTES.md](RELEASE-NOTES.md) for upgrade steps, current limitations, and acceptance tests. The release notes supersede older deployment and offline guidance below.
+
 
 个人与情侣共用的日常记录应用。Today 用于记录运动、学习或工作时长、日常小事、身心状态和计划。Journal 按日期回看记录，Journey 按周、月、年查看统计。每个账号拥有自己的资料、时区、记录和计划。
 

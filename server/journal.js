@@ -13,7 +13,8 @@ function entry(r) {
 export function validJournal(j) {
     if (!object(j) || !object(j.profile)) return false;
     const p = j.profile;
-    try { if (p.zone !== 'auto') new Intl.DateTimeFormat('en',{timeZone:p.zone}); }
+    try { if (p.zone !== 'auto') new Intl.DateTimeFormat('en',{timeZone:p.zone});
+        if (p.resolvedZone !== undefined) { if (!text(p.resolvedZone) || !p.resolvedZone || p.resolvedZone === 'auto') return false; new Intl.DateTimeFormat('en',{timeZone:p.resolvedZone}); } }
     catch { return false; }
     return [p.name,p.avatar,p.zone,p.study].every(text) && Number.isFinite(p.max) &&
         dictionary(p.sports,text) && list(p.categories,c => object(c) && [c.id,c.name,c.icon].every(text)) &&
