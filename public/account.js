@@ -1,4 +1,4 @@
-const RELEASE = "0.9";
+const RELEASE = "0.10";
 let accountState;
 async function request(endpoint, method = 'GET', values = {}) {
     const options = { method };

@@ -1,4 +1,4 @@
-// v0.9: online authenticated entry; no private API responses are cached.
+// v0.10: online authenticated entry; no private API responses are cached.
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 // Handle only the app's entry page. Account and journal requests go directly to the server.
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));

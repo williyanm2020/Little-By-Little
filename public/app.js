@@ -91,8 +91,8 @@ function mergedRecord(r) {
         if (item.sport && !result.sports.includes(item.sport)) result.sports.push(item.sport);
         const key = item.sport ? 'movement' : ({ study:'study', daily:'bits', food:'body', health:'body' })[item.kind];
         if (!key || !item.text || (item.sport && item.text === item.sport)) continue;
-        const existing = (result.notes[key] || '').split('\n').map(t => t.trim().replace(/^•\s*/, ''));
-        if (!existing.includes(item.text.trim())) result.notes[key] = [...existing.filter(Boolean), item.text].join('\n');
+        const existing = pointList(result.notes[key]);
+        result.notes[key] = [...new Set([...existing, ...pointList(item.text)])].join('\n');
     }
     return result;
 }
@@ -106,7 +106,8 @@ function action(name, label, attrs = '', cls = '') { return `<button type="butto
 function data(k, v) { return `data-${k}="${esc(v)}"`; }
 function title(name, sub) { return `<header><div><h1>${name}</h1><small>${sub}</small></div>${action('settings', '⚙', 'aria-label="Settings"', 'soft')}</header>`; }
 function section(label, cls, content) { return `<div class="section"><div class="label ${cls}">${label}</div>${content}</div>`; }
-function lines(text, icon = '•') { return (text || '').split('\n').map(x => x.trim().replace(/^•\s*/, '')).filter(Boolean).map(x => `<p class="bullet">${icon} ${esc(x)}</p>`).join(''); }
+function pointList(text) { return (text || '').split(/\r?\n/).map(x => x.trim().replace(/^(?:•\s*|[*–—-]\s+|\d+[.)]\s+)/, '').trim()).filter(Boolean); }
+function lines(text, icon = '•') { return pointList(text).map(x => `<p class="bullet">${icon} ${esc(x)}</p>`).join(''); }
 function col(items) { return `<div class="columns" style="--cols:${items.length}">${items.map(x => `<div>${x}</div>`).join('')}</div>`; }
 function noteText(t) { return t?.trim() ? `<p class="note">${esc(t)}</p>` : ''; }
 function footer() { $('nav').hidden = false; $('nav').innerHTML = [['today', '⌂', 'Today'], ['journal', '▦', 'Journal'], ['journey', '♧', 'Journey']].map(([k, i, n]) => action('page', `<span>${i}</span>${n}`, data('value', k) + (page === k ? ' aria-current="page"' : ''), page === k ? 'active' : '')).join(''); $('nav').classList.toggle('hidden', ['edit', 'settings'].includes(page)); }
@@ -129,11 +130,14 @@ function dayPanel(dates, live = false) {
         html += '<p class="empty center">A little space for your day.</p>';
     return `<div class="panel">${html}</div>`;
 }
-function todayView() { return title('little by little', db.mode === 'solo' ? 'My days, my journey.' : 'Our days, our journey.') + `<div class="row spread"><h2>${db.mode === 'pair' ? 'Our Day' : 'My Day'}</h2>${db.mode === 'solo' ? `<small>${fmt(today(), { weekday: 'long', month: 'short', day: 'numeric' })}</small>` : ''}</div>` + dayPanel(ids().map(id => localDate(effectiveZone(id))), true) + action('edit', '＋ Update my day', data('date', today()), 'primary') + plansHome() + ``; }
+function todayView() { return title('little by little', db.mode === 'solo' ? 'My days, my journey.' : 'Our days, our journey.') + `<div class="row spread"><h2>${db.mode === 'pair' ? 'Our Day' : 'My Day'}</h2>${db.mode === 'solo' ? `<small>${fmt(today(), { weekday: 'long', month: 'short', day: 'numeric' })}</small>` : ''}</div>` + dayPanel(ids().map(id => localDate(effectiveZone(id))), true) + quickActions() + action('edit', '＋ Update my day', data('date', today()), 'primary') + plansHome() + ``; }
+function quickActions() {
+    return `<div class="quick-actions" aria-label="Quick recording">${[['movement','↗','Move'],['study','▤',profile().study],['bits','✎','Daily bits'],['well','☺','Check-in']].map(([key,icon,label])=>action('quick',`<span aria-hidden="true">${icon}</span>${esc(label)}`,data('key',key),'quick '+key)).join('')}</div>`;
+}
 // 3. Plans: a second entry path into the same journal, not a separate statistics system.
 const PLAN_TYPES = { health: 'Health & movement', study: 'Study / Work', daily: 'Everyday', food: 'Meals' };
 const PLAN_COLORS = { health:'movement', study:'study', daily:'bits', food:'gold' };
-let planDraft = null, planPerson = db.active;
+let planDraft = null, planPerson = db.active, quickSection = '';
 const planExpanded = new Set();
 const plansFor = id => db.plans[id];
 const tomorrow = id => shift(localDate(effectiveZone(id)), 1);
@@ -155,13 +159,20 @@ function planLine(id, plan, editable = false, showDate = true) {
     return `<div class="plan-item ${plan.done ? 'completed' : ''}">${editable ? action('planToggle', plan.done ? '✓' : '○', attrs + ` aria-label="${plan.done ? 'Undo completion' : 'Complete today'}: ${esc(plan.text)}" aria-pressed="${!!plan.done}" title="${plan.done ? 'Undo completion' : 'Complete today'}"`, 'plan-check') : ''}<div class="grow"><p>${esc(plan.text)}</p>${showDate ? `<small>${planDate(id,plan)}${plan.done ? (plan.completedOn ? ' · Done ' + fmt(plan.completedOn) : ' · Done (older version)') : ''}</small>` : ''}</div>${editable && !plan.done ? action('planEdit', '✎', attrs + ' aria-label="Edit plan"', 'plan-check') : !editable && plan.done ? '<small>✓</small>' : ''}</div>`;
 }
 function newPlan(due = today(), kind = 'study') {
-    planDraft = { id: '', kind, text: '', due, sport:'', done: false };
+    planDraft = { id: '', kind, text: '', due, sport:'', sports:[], done: false };
 }
 function planForm() {
     const draft = planDraft;
     if (!draft) return '';
     const id = db.active, p = profile();
-    return `<form id="plan-form" class="plan-form"><div class="row spread"><h3>${draft.id ? 'Edit plan' : 'Add a plan'}</h3>${action('planCancel','×','aria-label="Cancel plan"','edit')}</div><label class="note-label" for="plan-kind">Category</label><select id="plan-kind">${Object.keys(PLAN_TYPES).map(k => `<option value="${k}" ${k === draft.kind ? 'selected' : ''}>${esc(planType(id,k))}</option>`).join('')}</select>${draft.kind === 'health' ? `<label class="note-label" for="plan-sport">Activity type</label><select id="plan-sport"><option value="">Health & care (not exercise)</option>${Object.keys(sportsFor(p)).map(sp => `<option value="${esc(sp)}" ${draft.sport === sp ? 'selected' : ''}>${esc(sp)}</option>`).join('')}</select>` : ''}<label class="note-label" for="plan-text">${draft.sport && draft.kind === 'health' ? 'Description (optional)' : 'Plan'}</label><textarea id="plan-text" rows="2">${esc(draft.text)}</textarea><div class="tags plan-presets">${[[today(),'Today'],[tomorrow(id),'Tomorrow'],['','Someday']].map(([d,label])=>action('planDate',label,data('value',d),'chip'+((draft.due||'')===d?' on':''))).join('')}</div><label class="note-label" for="plan-due">Date (optional)</label><input type="date" id="plan-due" value="${esc(draft.due || '')}"><p id="plan-error" class="plan-error" role="alert" hidden></p><div class="row spread">${draft.id ? action('planDelete','Delete',data('value',draft.id),'danger') : action('planCancel','Cancel','','edit')}${action('planSave',draft.id?'Save changes':'Add plan','','soft')}</div></form>`;
+    const selected = draft.id ? (draft.sport ? [draft.sport] : []) : draft.sports || [];
+    const health = draft.kind === 'health';
+    const sportOptions = [...new Set([...Object.keys(sportsFor(p)), ...selected])];
+    const sportHint = draft.id ? 'Select one sport (optional)' : 'Select sports (optional)';
+    const sports = health ? `<div class="note-label">${sportHint}</div><div class="tags">${sportOptions.map(sp=>action('planSport',esc(sp),data('value',sp)+` aria-pressed="${selected.includes(sp)}"`,'chip'+(selected.includes(sp)?' on':''))).join('')}</div>` : '';
+    const multiSport = health && selected.length > 1;
+    const hint = draft.id ? 'Edit this task only.' : multiSport ? 'Each selected sport becomes a separate plan.' : selected.length ? 'Optional description for this sport.' : 'One point per line. Return starts another point; paste a list to add several at once.';
+    return `<form id="plan-form" class="plan-form"><div class="row spread"><h3>${draft.id ? 'Edit plan' : 'Add plans'}</h3>${action('planCancel','×','aria-label="Cancel plan"','edit')}</div><label class="note-label" for="plan-kind">Category</label><select id="plan-kind">${Object.keys(PLAN_TYPES).map(k => `<option value="${k}" ${k === draft.kind ? 'selected' : ''}>${esc(planType(id,k))}</option>`).join('')}</select>${sports}<label class="note-label" for="plan-text">${selected.length ? 'Description (optional)' : 'Plans'}</label><textarea id="plan-text" rows="${draft.id?2:4}" aria-describedby="plan-hint" ${multiSport?'disabled':''}>${esc(draft.text)}</textarea><small id="plan-hint">${hint}</small><div class="tags plan-presets">${[[today(),'Today'],[tomorrow(id),'Tomorrow'],['','Someday']].map(([d,label])=>action('planDate',label,data('value',d),'chip'+((draft.due||'')===d?' on':''))).join('')}</div><label class="note-label" for="plan-due">Date (optional)</label><input type="date" id="plan-due" value="${esc(draft.due || '')}"><p id="plan-error" class="plan-error" role="alert" hidden></p><div class="row spread">${draft.id ? action('planDelete','Delete',data('value',draft.id),'danger') : action('planCancel','Cancel','','edit')}${action('planSave',draft.id?'Save changes':'Add plans','','soft')}</div></form>`;
 }
 function groupedPlans(id, list, editable, showDate=true) {
     return Object.keys(PLAN_TYPES).map(kind => {
@@ -173,6 +184,7 @@ function planFold(key, label, content, count) {
     if (!count) return '';
     return `<div class="section">${action('planFold', `<span>${label}</span><small>${count}</small><span>${planExpanded.has(key)?'⌃':'⌄'}</span>`,data('key',key)+` aria-expanded="${planExpanded.has(key)}"`,'plan-fold')}${planExpanded.has(key)?content:''}</div>`;
 }
+const taskFeedbackRegion = '<div id="task-feedback" role="status" class="task-feedback"></div>';
 function plansHome() {
     if (!ids().includes(planPerson)) planPerson = db.active;
     const id = planPerson, own = id === db.active, list = plansFor(id), now = localDate(effectiveZone(id));
@@ -182,6 +194,7 @@ function plansHome() {
     let html = `<div class="panel planner"><div class="row spread"><h2>To-do</h2>${own?action('planNew','＋ Add', '', 'edit'):''}</div>`;
     if (db.mode === 'pair') html += `<div class="segmentbar">${ids().map(x=>action('planPerson',esc(db.profiles[x].name),data('value',x),'segment'+(x===id?' on':''))).join('')}</div>`;
     html += `<div class="row spread"><small>Today · ${fmt(now)}</small>${own?'':'<small>Read only</small>'}</div>`;
+    html += taskFeedbackRegion;
     if (own && planDraft) html += planForm();
     html += current.length ? groupedPlans(id,current,own,false) : '<p class="empty">Nothing planned for today.</p>';
     html += planFold('completed','Completed & recorded',groupedPlans(id,completed,own,false),completed.length);
@@ -215,7 +228,7 @@ function calendarPlanMarks(people, d) {
 }
 function datePlans(people,d) {
     const lists=people.map(id=>plansFor(id).filter(p=>p.due===d));
-    return `<div class="panel"><div class="row spread"><h2>Plans for ${fmt(d)}</h2>${action('openPlans','＋ Plan',data('date',d),'edit')}</div>${planForm()}${people.map((id,i)=>lists[i].length?`<div class="section"><h3>${esc(db.profiles[id].name)}</h3>${groupedPlans(id,lists[i],id===db.active)}</div>`:'').join('') || '<p class="empty">No plans for this date.</p>'}</div>`;
+    return `<div class="panel"><div class="row spread"><h2>Plans for ${fmt(d)}</h2>${action('openPlans','＋ Plan',data('date',d),'edit')}</div>${taskFeedbackRegion}${planForm()}${people.map((id,i)=>lists[i].length?`<div class="section"><h3>${esc(db.profiles[id].name)}</h3>${groupedPlans(id,lists[i],id===db.active)}</div>`:'').join('') || '<p class="empty">No plans for this date.</p>'}</div>`;
 }
 // Task-generated descriptions are editable separately from manual text.
 function linkedEditor(k) {
@@ -223,23 +236,23 @@ function linkedEditor(k) {
     return linked.length?`<div class="linked-records"><small>From to-do</small>${linked.map(x=>`<div class="row spread"><span class="grow">${x.sport?esc(x.sport)+(x.text!==x.sport?' · '+esc(x.text):''):esc(x.text)}</span>${action('editLinked','✎',data('value',x.id),'edit')}</div>${openNotes.has('link:'+x.id)?`<textarea rows="2" data-link="${esc(x.id)}" aria-label="Edit completed activity">${esc(x.text)}</textarea>${action('planToggle','Undo completion',data('value',x.id),'edit')}`:''}`).join('')}</div>`:'';
 }
 function planInSection(kind, key) {
-    return linkedEditor(key)+action('sectionPlan','＋ Plan',data('key',kind),'edit plan-link')+(planDraft?.location===kind ? planForm():'');
+    return linkedEditor(key)+action('sectionPlan','＋ Plan',data('key',kind),'edit plan-link')+(planDraft?.location===(key==='movement'?'movement':kind) ? planForm():'');
 }
 
 // 3. Daily recording: compact choices, descriptions expand in place.
 function chips(key, values, selected) { return `<div class="tags">${values.map(v => action('toggle', esc(v), data('key', key) + ' ' + data('value', v) + ` aria-pressed="${selected.includes(v)}"`, 'chip' + (selected.includes(v) ? ' on' : ''))).join('')}</div>`; }
 function noteField(key, label, value) {
     const id = 'note-' + key;
-    return `<label class="note-label" for="${esc(id)}">${esc(label)}</label><textarea id="${esc(id)}" rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value || '')}</textarea>`;
+    return `<label class="note-label" for="${esc(id)}">${esc(label)}</label><textarea id="${esc(id)}" rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value || '')}</textarea><small>One point per line · Return to add another</small>`;
 }
 function description(key, label) {
     const value = editRecord().notes[key] || '', isOpen = openNotes.has(key);
-    return action('note', `✎ ${isOpen ? 'Hide' : value ? 'Edit' : 'Add'} ${label}`, data('key', key) + ` aria-expanded="${isOpen}"`, 'edit') + (isOpen ? `<textarea rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value)}</textarea>` : noteText(value));
+    return action('note', `✎ ${isOpen ? 'Hide' : value ? 'Edit' : 'Add'} ${label}`, data('key', key) + ` aria-expanded="${isOpen}"`, 'edit') + (isOpen ? `<textarea rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value)}</textarea>${key==='study'?'<small>One point per line · Return to add another</small>':''}` : key==='study'?lines(value):noteText(value));
 }
 function editView() {
     const p = profile(), r = editRecord(), max = extended ? 24 : Math.max(p.max, r.hours || 0), hours = r.hours ?? 0;
-    let html = `<header><div><h1>My day</h1><small>${fmt(editDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${esc(p.name)}</small></div>${action('done', 'Done', '', 'soft')}</header><div id="edit-date-notice" class="notice" ${editDate===today()?'hidden':''}>Editing ${fmt(editDate)}. Your current date is ${fmt(today())}.</div><div class="panel">`;
-    html += section('Movement', 'movement', chips('sports', Object.keys(sportsFor(p)), r.sports) + action('addSport', '＋ Other', '', 'edit') + (addingSport ? `<div class="inline-input"><input id="sport-name" aria-label="Exercise name" maxlength="36">${action('saveSport', 'Add', '', 'soft')}</div>` : '') + description('movement', 'description') + planInSection('health','movement'));
+    let html = `<header><div><h1>My day</h1><small>${fmt(editDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${esc(p.name)}</small></div>${action('done', 'Done', '', 'soft')}</header><div id="edit-date-notice" class="notice" ${editDate===today()?'hidden':''}>Editing ${fmt(editDate)}. Your current date is ${fmt(today())}.</div>${taskFeedbackRegion}<div class="panel">`;
+    html += section('Movement', 'movement', chips('sports', Object.keys(sportsFor(p)), mergedRecord(r).sports) + action('addSport', '＋ Other', '', 'edit') + (addingSport ? `<div class="inline-input"><input id="sport-name" aria-label="Exercise name" maxlength="36">${action('saveSport', 'Add', '', 'soft')}</div>` : '') + description('movement', 'description') + planInSection('health','movement'));
     html += section(esc(p.study), 'study', `<div class="row spread"><strong id="hour-value">${r.hours === null ? 'Not recorded' : duration(hours)}</strong><div>${action('clearHours', 'Clear', '', 'edit')}</div></div><input type="range" id="hours" aria-label="${esc(p.study)} duration" min="0" max="${max}" step="0.5" value="${hours}"><div class="row spread"><small>0h</small><small>${max}h</small></div><div class="row spread"><small>30-minute intervals</small>${action('extend', extended ? 'Usual range' : 'Extend range', '', 'edit')}</div>${description('study', 'description')}${planInSection('study','study')}`);
     const bitsOpen = openNotes.has('daily');
     html += section('Daily bits', 'bits',
@@ -316,22 +329,31 @@ function journeyView() {
 }
 // 6. Account and journal settings.
 function settingsView() { const p = profile(); return `<header><h1>Settings</h1>${action('done', 'Done', '', 'soft')}</header><div class="panel"><h2>My profile</h2>${[['name', 'Display name'], ['avatar', 'Avatar (emoji or text)']].map(([k, n]) => `<div class="setting"><label for="profile-${k}">${n}</label><input id="profile-${k}" data-profile="${k}" value="${esc(p[k])}" maxlength="60"></div>`).join('')}<div class="setting"><label for="profile-zone">Time zone</label><input type="search" id="zone-search" aria-label="Search time zones" placeholder="Search city or country" autocomplete="off"><select id="profile-zone" data-profile="zone">${zoneOptions(p.zone)}</select><small>${esc(zoneCaption('a'))}</small></div><div class="setting"><label for="profile-study">Study / work</label><select id="profile-study" data-profile="study">${STUDY_TYPES.map(v => `<option value="${v}" ${p.study === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="setting"><label>Usual duration scale</label><select data-profile="max">${[4, 6, 8, 10, 12, 14, 16, 20, 24].map(x => `<option value="${x}" ${p.max === x ? 'selected' : ''}>0–${x} hours</option>`).join('')}</select></div><p class="notice">Time scale is a recording range, not a target.</p></div><div class="panel"><h2>Custom activities</h2><p class="notice">Add a personal category only if you want to track it. It will appear in Recording and Journey.</p>${p.categories.map(c => `<div class="row spread"><span>${esc(c.icon)} ${esc(c.name)}</span>${action('removeCategory', 'Remove', data('value', c.id), 'edit')}</div>`).join('')}<div class="inline-input"><input id="cat-icon" value="🌱" aria-label="Category icon" style="width:65px"><input id="cat-name" placeholder="Category name" maxlength="36">${action('addCategory', 'Add', '', 'soft')}</div></div><div class="panel"><h2>Your data</h2><p class="notice">Backups contain your own profile, records and plans.</p>${action('export', 'Export JSON backup', '', 'soft')} <label class="soft" style="display:inline-block;padding:8px;border-radius:8px;cursor:pointer">Import backup<input id="import" type="file" accept="application/json,.json" class="hidden"></label><div class="section">${action('clearDemo', 'Start with an empty journal', '', 'danger')}</div></div>${accountPanel()}<p class="notice center">Little by Little · v${RELEASE}</p>`; }
-function render() { $('app').innerHTML = ({ today: todayView, edit: editView, journal: journalView, journey: journeyView, settings: settingsView }[page])(); footer(); }
+function render() { $('app').innerHTML = ({ today: todayView, edit: editView, journal: journalView, journey: journeyView, settings: settingsView }[page])();
+    if(page==='edit' && quickSection) {
+        for(const el of document.querySelectorAll('#app > .panel > .section')) el.hidden = !el.querySelector('.label.'+quickSection);
+        const header=$('app').querySelector('header');
+        header.insertAdjacentHTML('afterend',action('fullEdit','Show all sections','','edit'));
+        $('app').querySelector('.panel').classList.add('quick-editor');
+    }
+    footer(); }
 function navigate(next) { planDraft = null; page = next; render(); window.scrollTo(0, 0); }
 let returnPage = 'today';
-function updateToggle(key, value) { const r = editRecord(); r[key] = r[key].includes(value) ? r[key].filter(x => x !== value) : [...r[key], value]; save(); render(); }
+function updateToggle(key, value) { const r = editRecord(); if (key === 'sports' && !r.sports.includes(value) && r.linked?.some(x=>x.sport===value)) { alert('This exercise was recorded from a completed plan. Use its linked entry below to undo it.'); return; } r[key] = r[key].includes(value) ? r[key].filter(x => x !== value) : [...r[key], value]; save(); render(); }
 // 7. Events: one delegated click handler, immediate persistence for edits.
 document.addEventListener('click', ev => {
     const b = ev.target.closest('[data-action]');
     if (!b)
         return;
     const { action: a, value: v, key: k, date: d, index: i } = b.dataset;
+    if (planDraft && ['openPlans','planNew','sectionPlan','planPerson','planEdit','journalDay','journalMonth','journalToday','edit','quick'].includes(a) && (planDraft.text.trim() || planDraft.sport || planDraft.sports?.length) && !confirm('Replace your unsaved plan?')) return;
+    if (['journalDay','journalMonth','journalToday','edit','quick'].includes(a)) planDraft=null;
     switch (a) {
         case 'openPlans':
         case 'planNew':
             planPerson = db.active; newPlan(d || today()); render(); break;
         case 'sectionPlan':
-            newPlan(today(),k); planDraft.location = v || k; render(); break;
+            newPlan(today(),k); planDraft.location = v || (k==='health'?'movement':k); render(); break;
         case 'planPerson':
             planPerson = v; planDraft = null; render(); break;
         case 'planFold':
@@ -339,6 +361,11 @@ document.addEventListener('click', ev => {
         case 'planEdit': {
             const plan = plansFor(db.active).find(p=>p.id===v);
             if (plan && !plan.done) { planDraft = {...plan}; render(); $('plan-text')?.focus(); } break;
+        }
+        case 'planSport': {
+            if (planDraft.id) planDraft.sport = planDraft.sport===v?'':v;
+            else { const selected=planDraft.sports||[]; if (!selected.includes(v) && selected.length===1 && planDraft.text.trim()) { alert('Clear the description before selecting multiple sports.'); break; } planDraft.sports=selected.includes(v)?selected.filter(x=>x!==v):[...selected,v]; }
+            render(); break;
         }
         case 'planDate':
             planDraft.due = v || null; render(); break;
@@ -350,7 +377,15 @@ document.addEventListener('click', ev => {
             openNotes.has('link:'+v)?openNotes.delete('link:'+v):openNotes.add('link:'+v); render(); break;
         case 'planToggle': {
             const plan = plansFor(db.active).find(p=>p.id===v);
-            if (plan) { completePlan(db.active,plan); save(); render(); } break;
+            if (plan) {
+                completePlan(db.active, plan);
+                save();
+                render();
+                const feedback = $('task-feedback');
+                feedback.textContent = plan.done ? 'Added to your journal.' : 'Completion undone.';
+                setTimeout(() => { feedback.textContent = ''; }, 4000);
+            }
+            break;
         }
         case 'planDelete':
             if (confirm('Delete this plan?')) {
@@ -358,26 +393,29 @@ document.addEventListener('click', ev => {
                 planDraft = null; save(); render();
             } break;
         case 'page':
-            if (planDraft && (planDraft.text.trim() || planDraft.sport) && !confirm('Leave without saving this plan?')) break;
+            if (planDraft && (planDraft.text.trim() || planDraft.sport || planDraft.sports?.length) && !confirm('Leave without saving this plan?')) break;
             choosingPeriod = false;
             navigate(v);
             break;
         case 'settings':
-            if (planDraft && (planDraft.text.trim() || planDraft.sport) && !confirm('Leave without saving this plan?')) break;
+            if (planDraft && (planDraft.text.trim() || planDraft.sport || planDraft.sports?.length) && !confirm('Leave without saving this plan?')) break;
             returnPage = page;
             navigate('settings');
             break;
         case 'done':
-            if (planDraft && (planDraft.text.trim() || planDraft.sport) && !confirm('Leave without saving this plan?')) break;
+            if (planDraft && (planDraft.text.trim() || planDraft.sport || planDraft.sports?.length) && !confirm('Leave without saving this plan?')) break;
             if (page === 'edit' && !hasContent(editRecord()))
                 delete db.entries[db.active][editDate];
             save();
             navigate(returnPage);
             break;
+        case 'fullEdit': quickSection=''; render(); break;
+        case 'quick':
         case 'edit':
             returnPage = page;
-            editDate = d;
-            openNotes = new Set();
+            quickSection = a==='quick'?k:'';
+            editDate = a==='quick'?today():d;
+            openNotes = new Set(quickSection==='study'?['study']:quickSection==='bits'?['daily']:[]);
             moodSlot = -1;
             addingSport = false;
             extended = false;
@@ -521,12 +559,12 @@ function saveNote(t) {
         save();
     }
 }
-document.addEventListener('input', ev => { const t = ev.target; saveNote(t); if (planDraft && t.id === 'plan-text') { planDraft.text = t.value; const error = $('plan-error'); if (error) error.hidden = true; t.removeAttribute('aria-invalid'); } if (planDraft && t.id === 'plan-due') planDraft.due = t.value || null; if (planDraft && t.id === 'plan-sport') planDraft.sport = t.value; if (t.id === 'zone-search') $('profile-zone').innerHTML = zoneOptions(profile().zone, t.value); if (t.id === 'period-picker') t.setCustomValidity(''); if (t.id === 'hours') {
+document.addEventListener('input', ev => { const t = ev.target; saveNote(t); if (planDraft && t.id === 'plan-text') { planDraft.text = t.value; const error = $('plan-error'); if (error) error.hidden = true; t.removeAttribute('aria-invalid'); } if (planDraft && t.id === 'plan-due') planDraft.due = t.value || null; if (t.id === 'zone-search') $('profile-zone').innerHTML = zoneOptions(profile().zone, t.value); if (t.id === 'period-picker') t.setCustomValidity(''); if (t.id === 'hours') {
     editRecord().hours = Number(t.value);
     $('hour-value').textContent = duration(Number(t.value));
     save();
 } });
-document.addEventListener('change', async (ev) => { const t = ev.target; saveNote(t); if (planDraft && t.id === 'plan-kind') { planDraft.kind=t.value; planDraft.sport=''; render(); return; } if (planDraft && t.id === 'plan-sport') { planDraft.sport=t.value; render(); return; } if (t.dataset.profile) {
+document.addEventListener('change', async (ev) => { const t = ev.target; saveNote(t); if (planDraft && t.id === 'plan-kind') { planDraft.kind=t.value; planDraft.sport=''; planDraft.sports=[]; render(); return; } if (t.dataset.profile) {
     const k = t.dataset.profile, v = t.value.trim();
     if (k === 'zone') {
         try {
@@ -579,11 +617,12 @@ function savePlan(form) {
     if (!form || !planDraft) return;
     const field = id => form.querySelector('#' + id);
     const kind = field('plan-kind').value;
-    const sport = kind === 'health' ? (field('plan-sport')?.value || '') : '';
-    const text = field('plan-text').value.trim() || sport;
-    if (!text) {
+    const selected = kind === 'health' ? (planDraft.id ? (planDraft.sport?[planDraft.sport]:[]) : planDraft.sports||[]) : [];
+    const text = field('plan-text').value.trim();
+    const items = selected.length ? selected.map(sport=>({sport,text:selected.length===1&&text?text:sport})) : (planDraft.id ? (text?[{text,sport:''}]:[]) : pointList(text).map(text=>({text,sport:''})));
+    if (!items.length) {
         const error = field('plan-error');
-        error.textContent = 'Enter a plan first, or select an exercise.';
+        error.textContent = 'Enter at least one point, or select an exercise.';
         error.hidden = false;
         field('plan-text').setAttribute('aria-invalid', 'true');
         field('plan-text').focus();
@@ -591,11 +630,13 @@ function savePlan(form) {
     }
     const dueField = field('plan-due');
     if (!dueField.checkValidity()) { dueField.reportValidity(); return; }
-    const list = plansFor(db.active);
-    const plan = { id: planDraft.id || (Date.now().toString(36) + Math.random().toString(36).slice(2,8)), kind, text, due: dueField.value || null, sport, done: false };
-    const i = list.findIndex(p => p.id === plan.id);
-    if (i < 0) list.push(plan); else list[i] = plan;
-    if (plan.due !== today()) planExpanded.add(plan.due && plan.due < today() ? 'earlier' : 'upcoming');
+    const list = plansFor(db.active), due = dueField.value || null;
+    for (const item of items) {
+        const plan = { id: planDraft.id || (globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2)), kind, ...item, due, done:false };
+        const i = list.findIndex(p=>p.id===plan.id);
+        if(i<0) list.push(plan); else list[i]=plan;
+    }
+    if (due !== today()) planExpanded.add(due && due < today() ? 'earlier' : 'upcoming');
     planDraft = null; save(); render();
 }
 document.addEventListener('submit', ev => {

@@ -1,4 +1,4 @@
-# Little by Little v0.9
+# Little by Little v0.10
 
 See [RELEASE-NOTES.md](RELEASE-NOTES.md) for upgrade steps, current limitations, and acceptance tests. The release notes supersede older deployment and offline guidance below.
 
