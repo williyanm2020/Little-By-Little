@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { validJournal } from './journal.js';
+import { stateSelect, journalState } from './state.js';
 
 const derive = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -51,7 +52,7 @@ setInterval(() => {
     for (const [key, times] of attempts) if (times.at(-1) < Date.now() - 600000) attempts.delete(key);
     db.prepare('DELETE FROM sessions WHERE expires < ?').run(Date.now());
 }, 600000).unref();
-const publicUser = row => ({ id: row.id, name: row.name, revision: row.revision, journal: JSON.parse(row.journal) });
+const readState = db.prepare(stateSelect + '$4');
 async function api(req, res, url) {
     const method = req.method;
     const input = method === 'GET' ? {} : await body(req);
@@ -76,13 +77,17 @@ async function api(req, res, url) {
         return {};
     }
     const token = /(?:^|;\s*)lbl_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+    if (url === '/api/state' && method === 'GET') {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const ownVersion = params.get('own');
+        const peerVersion = params.get('partner');
+        const row = token && readState.get({ $1: ownVersion, $2: peerVersion, $3: hash(token), $4: Date.now() });
+        if (!row) fail(401, 'Sign in to continue.');
+        return journalState(row, ownVersion, peerVersion);
+    }
     const user = token && db.prepare('SELECT users.* FROM sessions JOIN users ON user_id=id WHERE token=? AND sessions.expires>?').get(hash(token),Date.now());
     if (!user) fail(401, 'Sign in to continue.');
     if (method !== 'GET' && input.account !== user.id) fail(409, 'Account changed. Reload the page.');
-    if (url === '/api/state' && method === 'GET') {
-        const partner = user.partner && db.prepare('SELECT * FROM users WHERE id=? AND partner=?').get(user.partner,user.id);
-        return { own: publicUser(user), partner: partner ? publicUser(partner) : null };
-    }
     if (url === '/api/journal' && method === 'PUT') {
         if (!validJournal(input.journal)) fail(400, 'Invalid journal data.');
         if (!db.prepare('UPDATE users SET journal=?, revision=revision+1 WHERE id=? AND revision=?').run(JSON.stringify(input.journal),user.id,input.revision).changes)

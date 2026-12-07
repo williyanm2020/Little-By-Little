@@ -1,4 +1,4 @@
-const RELEASE = "0.10";
+const RELEASE = "0.10.1";
 let accountState;
 async function request(endpoint, method = 'GET', values = {}) {
     const options = { method };
@@ -48,6 +48,7 @@ async function boot() {
     }
 }
 let dirty = false, writing = false, conflict = false, timer, generation = 0;
+let refreshOnSaveCompletion = false;
 let cloudMessage = 'Saved to your account', storageFailed = false;
 const pendingKey = () => 'lbl-pending-v1:' + accountState.own.id + ':' + accountState.own.name;
 const canonical = v => Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',') + '}' : JSON.stringify(v);
@@ -117,15 +118,34 @@ async function flush() {
         writing = false;
         if (dirty && !conflict) timer = setTimeout(flush, 2500);
     }
+    if (refreshOnSaveCompletion && (!dirty || conflict)) {
+        refreshOnSaveCompletion = false;
+        if (!conflict) refresh(true);
+    }
+}
+function syncOnDone() {
+    if (dirty && !conflict) {
+        refreshOnSaveCompletion = true;
+        clearTimeout(timer);
+        flush();
+    } else {
+        refresh(true);
+    }
 }
 window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
-let reading = false;
-async function refresh() {
-    if (reading || !accountState) return;
-    reading = true;
+let pendingRead;
+function refresh(afterMutation = false) {
+    if (pendingRead && afterMutation) return pendingRead.then(() => refresh());
+    if (!pendingRead) pendingRead = readChanges().finally(() => { pendingRead = null; });
+    return pendingRead;
+}
+async function readChanges() {
     const version = generation;
     try {
-        const next = await request('state');
+        const { own, partner } = accountState;
+        const known = new URLSearchParams({own: own.id + ':' + own.revision});
+        if (partner) known.set('partner', partner.id + ':' + partner.revision);
+        const next = await request('state?' + known);
         if (next.own.id !== accountState.own.id) {
             if (!dirty) location.reload();
             else { conflict = true; status('Account changed. Export your edits before reloading.'); }
@@ -141,7 +161,7 @@ async function refresh() {
     } catch (e) {
         if (e.status === 401 && !dirty) location.reload();
         else if (!dirty) status('Cloud refresh unavailable. Refresh from Settings to retry.');
-    } finally { reading = false; }
+    }
 }
 function accountPanel() {
     const partner = accountState.partner;
@@ -169,7 +189,7 @@ document.addEventListener('click',async event => {
         const result = await request(command,'POST',{code:document.getElementById('partner-code')?.value.trim()});
         if (command === 'logout') { clearPending(); location.reload(); }
         else if (command === 'invite') document.getElementById('invite-code').textContent = 'Share privately · valid for 24 hours: ' + result.code;
-        else await refresh();
+        else await refresh(true);
     } catch (e) { alert(e.message); }
     finally { button.disabled = false; }
 });

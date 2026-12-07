@@ -232,7 +232,7 @@ function datePlans(people,d) {
 }
 // Task-generated descriptions are editable separately from manual text.
 function linkedEditor(k) {
-    const r=editRecord(), linked=(r.linked||[]).filter(x=> (x.sport?'movement':({study:'study',daily:'bits',food:'body',health:'body'})[x.kind])===k);
+    const r=rawRecord(db.active,editDate), linked=(r.linked||[]).filter(x=> (x.sport?'movement':({study:'study',daily:'bits',food:'body',health:'body'})[x.kind])===k);
     return linked.length?`<div class="linked-records"><small>From to-do</small>${linked.map(x=>`<div class="row spread"><span class="grow">${x.sport?esc(x.sport)+(x.text!==x.sport?' · '+esc(x.text):''):esc(x.text)}</span>${action('editLinked','✎',data('value',x.id),'edit')}</div>${openNotes.has('link:'+x.id)?`<textarea rows="2" data-link="${esc(x.id)}" aria-label="Edit completed activity">${esc(x.text)}</textarea>${action('planToggle','Undo completion',data('value',x.id),'edit')}`:''}`).join('')}</div>`:'';
 }
 function planInSection(kind, key) {
@@ -246,11 +246,11 @@ function noteField(key, label, value) {
     return `<label class="note-label" for="${esc(id)}">${esc(label)}</label><textarea id="${esc(id)}" rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value || '')}</textarea><small>One point per line · Return to add another</small>`;
 }
 function description(key, label) {
-    const value = editRecord().notes[key] || '', isOpen = openNotes.has(key);
+    const value = rawRecord(db.active,editDate).notes[key] || '', isOpen = openNotes.has(key);
     return action('note', `✎ ${isOpen ? 'Hide' : value ? 'Edit' : 'Add'} ${label}`, data('key', key) + ` aria-expanded="${isOpen}"`, 'edit') + (isOpen ? `<textarea rows="2" data-note="${esc(key)}" aria-label="${esc(label)}">${esc(value)}</textarea>${key==='study'?'<small>One point per line · Return to add another</small>':''}` : key==='study'?lines(value):noteText(value));
 }
 function editView() {
-    const p = profile(), r = editRecord(), max = extended ? 24 : Math.max(p.max, r.hours || 0), hours = r.hours ?? 0;
+    const p = profile(), r = rawRecord(db.active,editDate), max = extended ? 24 : Math.max(p.max, r.hours || 0), hours = r.hours ?? 0;
     let html = `<header><div><h1>My day</h1><small>${fmt(editDate, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${esc(p.name)}</small></div>${action('done', 'Done', '', 'soft')}</header><div id="edit-date-notice" class="notice" ${editDate===today()?'hidden':''}>Editing ${fmt(editDate)}. Your current date is ${fmt(today())}.</div>${taskFeedbackRegion}<div class="panel">`;
     html += section('Movement', 'movement', chips('sports', Object.keys(sportsFor(p)), mergedRecord(r).sports) + action('addSport', '＋ Other', '', 'edit') + (addingSport ? `<div class="inline-input"><input id="sport-name" aria-label="Exercise name" maxlength="36">${action('saveSport', 'Add', '', 'soft')}</div>` : '') + description('movement', 'description') + planInSection('health','movement'));
     html += section(esc(p.study), 'study', `<div class="row spread"><strong id="hour-value">${r.hours === null ? 'Not recorded' : duration(hours)}</strong><div>${action('clearHours', 'Clear', '', 'edit')}</div></div><input type="range" id="hours" aria-label="${esc(p.study)} duration" min="0" max="${max}" step="0.5" value="${hours}"><div class="row spread"><small>0h</small><small>${max}h</small></div><div class="row spread"><small>30-minute intervals</small>${action('extend', extended ? 'Usual range' : 'Extend range', '', 'edit')}</div>${description('study', 'description')}${planInSection('study','study')}`);
@@ -404,10 +404,12 @@ document.addEventListener('click', ev => {
             break;
         case 'done':
             if (planDraft && (planDraft.text.trim() || planDraft.sport || planDraft.sports?.length) && !confirm('Leave without saving this plan?')) break;
-            if (page === 'edit' && !hasContent(editRecord()))
+            if (page === 'edit' && db.entries[db.active][editDate] && !hasContent(db.entries[db.active][editDate])) {
                 delete db.entries[db.active][editDate];
-            save();
+                save();
+            }
             navigate(returnPage);
+            syncOnDone();
             break;
         case 'fullEdit': quickSection=''; render(); break;
         case 'quick':
@@ -553,8 +555,8 @@ document.addEventListener('click', ev => {
     }
 });
 function saveNote(t) {
-    if (page === 'edit' && t.dataset.link) { const item = editRecord().linked?.find(x=>x.id===t.dataset.link); if (item) { item.text=t.value; save(); } }
-    if (page === 'edit' && t.matches('[data-note]')) {
+    if (page === 'edit' && t.dataset.link) { const item = editRecord().linked?.find(x=>x.id===t.dataset.link); if (item && item.text !== t.value) { item.text=t.value; save(); } }
+    if (page === 'edit' && t.matches('[data-note]') && (rawRecord(db.active,editDate).notes[t.dataset.note] ?? '') !== t.value) {
         editRecord().notes[t.dataset.note] = t.value;
         save();
     }
@@ -668,4 +670,3 @@ function foreground() { updateClocks(); refresh(); if (dirty && !conflict) flush
 window.addEventListener('focus',foreground);
 window.addEventListener('online',foreground);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) foreground(); else if(dirty&&!conflict) flush();});
-setInterval(()=>{if(!document.hidden) refresh();},60000);

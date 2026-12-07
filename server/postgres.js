@@ -1,12 +1,12 @@
 import { randomBytes, scrypt, createHash, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { validJournal } from './journal.js';
+import { stateSelect, journalState } from './state.js';
 
 const derive = promisify(scrypt);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = bytes => randomBytes(bytes).toString('hex');
 const fail = (status, message) => { throw Object.assign(new Error(message), {status}); };
-const publicUser = row => ({id:row.id, name:row.name, revision:row.revision, journal:row.journal});
 
 async function transaction(pool, fn) {
     const client = await pool.connect();
@@ -100,12 +100,11 @@ export async function handleRequest(req, pool) {
         if (!session) fail(401,'Sign in to continue.');
         const sessionHash = hash(session);
         if (route === 'state' && req.method === 'GET') {
-            const {rows} = await pool.query(`SELECT u.id,u.name,u.revision,u.journal,
-                CASE WHEN p.id IS NOT NULL THEN jsonb_build_object('id',p.id,'name',p.name,'revision',p.revision,'journal',p.journal) END AS peer
-                FROM sessions s JOIN users u ON u.id=s.user_id
-                LEFT JOIN users p ON p.id=u.partner AND p.partner=u.id WHERE s.token=$1 AND s.expires>now()`,[sessionHash]);
+            const ownVersion = url.searchParams.get('own');
+            const peerVersion = url.searchParams.get('partner');
+            const {rows} = await pool.query(stateSelect + 'now()', [ownVersion, peerVersion, sessionHash]);
             if (!rows.length) fail(401,'Sign in to continue.');
-            return reply({own:publicUser(rows[0]),partner:rows[0].peer});
+            return reply(journalState(rows[0], ownVersion, peerVersion));
         }
         const row = (await pool.query('SELECT user_id FROM sessions WHERE token=$1 AND expires>now()',[sessionHash])).rows[0];
         if (!row) fail(401,'Sign in to continue.');
