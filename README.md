@@ -30,7 +30,7 @@ server/                  HTTP 服务、认证、数据库和数据校验
 tests/accounts.test.js   多账号集成测试
 package.json             启动与测试入口
 netlify/functions/       线上账号和共享接口入口
-netlify/database/        PostgreSQL 数据库迁移
+database/migrations/     Neon PostgreSQL 数据库迁移
 netlify.toml             免费站点发布配置
 README.md                使用与部署说明
 ```
@@ -62,11 +62,11 @@ README.md                使用与部署说明
 
 1. 将本项目包含 `netlify.toml`、`package.json`、`public/`、`server/` 和 `netlify/` 的代码推送至 GitHub。登录 Netlify，选择采用积分制的 Free 团队。
 2. 新站点从 Git 导入 GitHub 仓库。复用原站点时，在该站点的持续部署设置中关联仓库。发布目录为 `public`，Functions 目录为 `netlify/functions`，项目无需前端构建命令。
-3. 触发 Git 部署。Netlify 安装数据库驱动，按照 `netlify/database/migrations/` 中的 SQL 创建 PostgreSQL 表。在部署日志和 **Data & Storage → Database** 核对迁移成功。若原团队使用旧计费方案，可选用支持 Database 的积分制 Free 团队。[数据库部署说明](https://docs.netlify.com/build/data-and-storage/netlify-database/getting-started/)
+3. 在 Neon Free 项目中创建数据库，在空库上执行 `database/migrations/0001_journal.sql`。将该分支的池化连接串保存到 Netlify 环境变量 `JOURNAL_DATABASE_URL`，供生产 Functions 使用，然后触发 Git 部署。预览或本地测试应连接独立的测试分支。
 4. 在正式 HTTPS 站点用两个应用账号注册、登录、绑定。在一部手机写入记录，另一部手机切回应用或点击 **Refresh journal** 验证共享，然后验证解绑。手机主屏幕安装流程见上文。
 
-线上密码哈希、会话、邀请码和日记存放在 Netlify PostgreSQL。浏览器通过同域 Functions 访问数据库。每份账号日记的写入请求上限是 2 MiB，以便同一响应同时返回双方的文字记录。当前登录方式为用户名和密码。旧 SQLite 账号需在新服务注册，并可导入个人 JSON 备份。
+线上密码哈希、会话、邀请码和日记存放在 Neon PostgreSQL。浏览器通过同域 Netlify Functions 访问数据库。每份账号日记的写入请求上限是 2 MiB，以便同一响应同时返回双方的文字记录。当前登录方式为用户名和密码。旧 SQLite 账号需在新服务注册，并可导入个人 JSON 备份。
 
-Free 方案的部署、请求、带宽和数据库计算会消耗团队的免费额度，可在 Netlify 后台查看用量。[计费和限制](https://docs.netlify.com/build/data-and-storage/netlify-database/billing-and-usage/)
+站点部署、请求、带宽及函数计算计入 Netlify 额度。数据库计算、存储和出站流量使用独立的 Neon 额度。[Netlify 用量](https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/how-credits-work/) · [Neon 套餐](https://neon.com/pricing)
 
 要在本机验证与生产相同的 Functions 和 PostgreSQL 路径，安装 Node.js 24 后运行 `npm ci`，再运行 `npx netlify-cli dev`。直接启动 `node server/index.js` 使用本地 SQLite，两个运行方式各自保存数据。
